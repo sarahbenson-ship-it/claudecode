@@ -202,3 +202,106 @@ function formatDate(val) {
 function getSpreadsheetName() {
   return SpreadsheetApp.openById(SPREADSHEET_ID).getName();
 }
+
+// ── Salesforce Integration ────────────────────────────────────────────────────
+// Requires Script Properties: SALESFORCE_CLIENT_ID, SALESFORCE_CLIENT_SECRET
+// Optional: SALESFORCE_LOGIN_URL (defaults to https://login.salesforce.com)
+
+function getSalesforceConfigured_() {
+  var props = PropertiesService.getScriptProperties();
+  return !!(props.getProperty('SALESFORCE_CLIENT_ID') && props.getProperty('SALESFORCE_CLIENT_SECRET'));
+}
+
+function getSalesforceService_() {
+  var props = PropertiesService.getScriptProperties();
+  var loginUrl = props.getProperty('SALESFORCE_LOGIN_URL') || 'https://login.salesforce.com';
+  return OAuth2.createService('salesforce')
+    .setAuthorizationBaseUrl(loginUrl + '/services/oauth2/authorize')
+    .setTokenUrl(loginUrl + '/services/oauth2/token')
+    .setClientId(props.getProperty('SALESFORCE_CLIENT_ID'))
+    .setClientSecret(props.getProperty('SALESFORCE_CLIENT_SECRET'))
+    .setCallbackFunction('authCallbackSalesforce')
+    .setPropertyStore(PropertiesService.getUserProperties())
+    .setScope('api refresh_token');
+}
+
+function authCallbackSalesforce(request) {
+  var authorized = getSalesforceService_().handleCallback(request);
+  return HtmlService.createHtmlOutput(
+    authorized
+      ? '<p style="font-family:sans-serif;padding:24px">Salesforce connected! You can close this window and refresh the dashboard.</p>'
+      : '<p style="font-family:sans-serif;color:red;padding:24px">Authorization failed. Please try again.</p>'
+  );
+}
+
+function getSalesforceData() {
+  if (!getSalesforceConfigured_()) {
+    return { connected: false, notConfigured: true };
+  }
+
+  var service = getSalesforceService_();
+  if (!service.hasAccess()) {
+    return { connected: false, authUrl: service.getAuthorizationUrl() };
+  }
+
+  var tokenData = service.getToken();
+  var instanceUrl = tokenData.instance_url;
+  if (!instanceUrl) {
+    service.reset();
+    return { connected: false, authUrl: getSalesforceService_().getAuthorizationUrl() };
+  }
+
+  var soql = 'SELECT Id,Name,Amount,StageName,CloseDate,Probability,' +
+             'Owner.Name,Account.Name FROM Opportunity WHERE IsClosed=false ' +
+             'ORDER BY CloseDate ASC LIMIT 200';
+
+  var resp = UrlFetchApp.fetch(
+    instanceUrl + '/services/data/v59.0/query?q=' + encodeURIComponent(soql),
+    { headers: { Authorization: 'Bearer ' + service.getAccessToken() }, muteHttpExceptions: true }
+  );
+
+  if (resp.getResponseCode() === 401) {
+    service.reset();
+    return { connected: false, authUrl: getSalesforceService_().getAuthorizationUrl() };
+  }
+  if (resp.getResponseCode() !== 200) {
+    return { connected: true, error: 'Salesforce API error (' + resp.getResponseCode() + '): ' + resp.getContentText().substring(0, 200) };
+  }
+
+  var records = JSON.parse(resp.getContentText()).records || [];
+  var opps = records.map(function(r) {
+    return {
+      name: r.Name,
+      account: r.Account ? r.Account.Name : '',
+      amount: r.Amount || 0,
+      stage: r.StageName,
+      closeDate: r.CloseDate || '',
+      owner: r.Owner ? r.Owner.Name : '',
+      probability: r.Probability || 0
+    };
+  });
+
+  var totalPipeline = 0, weightedPipeline = 0, byStage = {};
+  opps.forEach(function(o) {
+    totalPipeline += o.amount;
+    weightedPipeline += o.amount * o.probability / 100;
+    if (!byStage[o.stage]) byStage[o.stage] = { count: 0, amount: 0 };
+    byStage[o.stage].count++;
+    byStage[o.stage].amount += o.amount;
+  });
+
+  return {
+    connected: true,
+    opportunities: opps,
+    summary: {
+      totalOpportunities: opps.length,
+      totalPipeline: totalPipeline,
+      weightedPipeline: weightedPipeline,
+      byStage: byStage
+    }
+  };
+}
+
+function disconnectSalesforce() {
+  if (getSalesforceConfigured_()) getSalesforceService_().reset();
+}

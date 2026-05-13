@@ -310,6 +310,46 @@
       background: var(--text-muted); border-radius: 2px;
     }
 
+    /* SALESFORCE */
+    .sf-connect-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 48px 32px;
+      text-align: center; box-shadow: var(--shadow);
+    }
+    .sf-connect-card h2 { font-size: 18px; font-weight: 700; margin-bottom: 8px; }
+    .sf-connect-card p { font-size: 14px; color: var(--text-muted); margin-bottom: 20px; }
+    .sf-connect-btn {
+      background: #00a1e0; color: white; border: none; border-radius: 8px;
+      padding: 10px 24px; font-size: 14px; font-weight: 600;
+      cursor: pointer; transition: opacity 0.15s;
+    }
+    .sf-connect-btn:hover { opacity: 0.9; }
+    .sf-setup-note {
+      font-size: 12px; color: var(--text-muted);
+      margin-top: 16px; line-height: 1.8; text-align: left;
+      background: var(--surface2); border: 1px solid var(--border);
+      border-radius: 8px; padding: 16px; max-width: 560px; margin-inline: auto;
+    }
+    .sf-setup-note code {
+      background: var(--bg); padding: 1px 5px;
+      border-radius: 4px; font-size: 11px; font-family: monospace;
+    }
+    .sf-opps-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden;
+    }
+    .sf-opps-card h3 {
+      font-size: 14px; font-weight: 600; color: var(--text-muted);
+      text-transform: uppercase; letter-spacing: 0.05em; padding: 16px 20px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .sf-opps-table-wrap { overflow-x: auto; }
+    .sf-disconnect { margin-top: 16px; text-align: right; }
+    .sf-disconnect button {
+      background: none; border: none; color: var(--text-muted);
+      font-size: 12px; cursor: pointer; text-decoration: underline;
+    }
+
     /* RESPONSIVE */
     @media (max-width: 640px) {
       .header { padding: 12px 16px; }
@@ -392,6 +432,8 @@
     google.script.run
       .withSuccessHandler(function(data) {
         render(data);
+        addSalesforceTab();
+        loadSalesforceData();
         btn.disabled = false;
         document.getElementById('loadingOverlay').style.display = 'none';
         document.getElementById('lastUpdated').textContent =
@@ -679,6 +721,167 @@
       note: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>'
     };
     return icons[type] || '';
+  }
+
+  // ── Salesforce ───────────────────────────────────────────────────────────────
+
+  function addSalesforceTab() {
+    var tabNav = document.getElementById('tabNav');
+    var tabContents = document.getElementById('tabContents');
+
+    var btn = document.createElement('button');
+    btn.className = 'tab-btn';
+    btn.id = 'sf-tab-btn';
+    btn.textContent = 'Salesforce';
+    btn.setAttribute('data-target', 'tab-salesforce');
+    btn.onclick = function() { switchTab('tab-salesforce'); };
+    tabNav.appendChild(btn);
+
+    var section = document.createElement('div');
+    section.id = 'tab-salesforce';
+    section.className = 'tab-content';
+    section.innerHTML = '<div style="padding:48px;text-align:center"><div class="spinner" style="margin:0 auto"></div><p style="margin-top:12px;color:#718096;font-size:14px">Checking Salesforce connection…</p></div>';
+    tabContents.appendChild(section);
+  }
+
+  function loadSalesforceData() {
+    google.script.run
+      .withSuccessHandler(renderSalesforce)
+      .withFailureHandler(function(err) {
+        var el = document.getElementById('tab-salesforce');
+        if (el) el.innerHTML = '<div class="error-banner" style="display:block;margin:24px 0">' + escHtml(err.message) + '</div>';
+      })
+      .getSalesforceData();
+  }
+
+  function renderSalesforce(data) {
+    var el = document.getElementById('tab-salesforce');
+    if (!el) return;
+    if (data.notConfigured) {
+      el.innerHTML = renderSalesforceSetup();
+    } else if (!data.connected) {
+      el.innerHTML = renderSalesforceConnect(data.authUrl || '');
+    } else if (data.error) {
+      el.innerHTML = '<div class="error-banner" style="display:block;margin:24px 0">' + escHtml(data.error) + '</div>';
+    } else {
+      el.innerHTML = renderSalesforceConnected(data);
+      initSalesforceChart(data.summary.byStage);
+    }
+  }
+
+  function renderSalesforceSetup() {
+    return '<div class="sf-connect-card">' +
+      '<h2>Connect Salesforce</h2>' +
+      '<p>Add your Connected App credentials to Script Properties to enable Salesforce pipeline data in this dashboard.</p>' +
+      '<div class="sf-setup-note">' +
+      '<strong>Setup steps:</strong><br>' +
+      '1. In Salesforce: Setup → App Manager → New Connected App<br>' +
+      '2. Enable OAuth &amp; add the callback URL shown in Apps Script (Project Settings)<br>' +
+      '   <code>https://script.google.com/macros/d/&lt;SCRIPT_ID&gt;/usercallback</code><br>' +
+      '3. In Apps Script: Project Settings → Script Properties, add:<br>' +
+      '   <code>SALESFORCE_CLIENT_ID</code> and <code>SALESFORCE_CLIENT_SECRET</code><br>' +
+      '4. Optionally add <code>SALESFORCE_LOGIN_URL</code> for sandbox orgs' +
+      '</div></div>';
+  }
+
+  function renderSalesforceConnect(authUrl) {
+    return '<div class="sf-connect-card">' +
+      '<h2>Connect Salesforce</h2>' +
+      '<p>Authorize access to your Salesforce org to view pipeline data alongside your OKRs.</p>' +
+      '<button class="sf-connect-btn" data-auth-url="' + escHtml(authUrl) + '" onclick="openSalesforceAuth(this.dataset.authUrl)">Connect to Salesforce</button>' +
+      '<p style="margin-top:16px;font-size:12px;color:#718096">After authorizing in the popup, click <strong>Refresh</strong> to load your pipeline data.</p>' +
+      '</div>';
+  }
+
+  function openSalesforceAuth(url) {
+    if (!url) return;
+    window.open(url, 'sf-auth', 'width=600,height=700,scrollbars=yes');
+  }
+
+  function renderSalesforceConnected(data) {
+    var s = data.summary;
+    var stageCount = Object.keys(s.byStage).length;
+    var chartHeight = Math.max(180, stageCount * 40);
+    var html = '';
+
+    html += '<div class="summary-grid" style="margin-bottom:24px">';
+    html += sfCard(s.totalOpportunities, 'Open Opportunities', '#8b5cf6');
+    html += sfCard(fmtCurrency(s.totalPipeline), 'Total Pipeline', '#3b82f6');
+    html += sfCard(fmtCurrency(s.weightedPipeline), 'Weighted Pipeline', '#22c55e');
+    html += '</div>';
+
+    html += '<div class="chart-row">';
+
+    html += '<div class="chart-card"><h3>Pipeline by Stage</h3>' +
+            '<div class="chart-wrap" style="height:' + chartHeight + 'px"><canvas id="sf-stage-chart"></canvas></div></div>';
+
+    html += '<div class="sf-opps-card"><h3>Open Opportunities (' + data.opportunities.length + ')</h3>' +
+            '<div class="sf-opps-table-wrap"><table>' +
+            '<thead><tr><th>Opportunity</th><th>Account</th><th>Stage</th><th>Amount</th><th>Close Date</th><th>Owner</th><th>%</th></tr></thead><tbody>';
+    data.opportunities.forEach(function(opp) {
+      html += '<tr>' +
+        '<td style="font-weight:500;max-width:200px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + escHtml(opp.name) + '</td>' +
+        '<td>' + escHtml(opp.account) + '</td>' +
+        '<td><span class="status-badge badge-default" style="font-size:11px">' + escHtml(opp.stage) + '</span></td>' +
+        '<td style="text-align:right;font-weight:500">' + fmtCurrency(opp.amount) + '</td>' +
+        '<td>' + escHtml(opp.closeDate) + '</td>' +
+        '<td>' + escHtml(opp.owner) + '</td>' +
+        '<td style="text-align:right;color:var(--text-muted)">' + opp.probability + '%</td>' +
+        '</tr>';
+    });
+    html += '</tbody></table></div></div>';
+    html += '</div>';
+
+    html += '<div class="sf-disconnect"><button onclick="sfDisconnect()">Disconnect Salesforce</button></div>';
+    return html;
+  }
+
+  function sfCard(value, label, color) {
+    return '<div class="summary-card">' +
+      '<div class="count" style="color:' + color + ';font-size:28px">' + escHtml(String(value)) + '</div>' +
+      '<div class="label">' + escHtml(label) + '</div>' +
+      '</div>';
+  }
+
+  function fmtCurrency(amount) {
+    if (!amount && amount !== 0) return '—';
+    if (amount >= 1000000) return '$' + (amount / 1000000).toFixed(1) + 'M';
+    if (amount >= 1000) return '$' + Math.round(amount / 1000) + 'K';
+    return '$' + Math.round(amount).toLocaleString();
+  }
+
+  function initSalesforceChart(byStage) {
+    var el = document.getElementById('sf-stage-chart');
+    if (!el) return;
+    if (chartInstances['sf-stage-chart']) chartInstances['sf-stage-chart'].destroy();
+    var labels = Object.keys(byStage);
+    var amounts = labels.map(function(s) { return Math.round(byStage[s].amount); });
+    chartInstances['sf-stage-chart'] = new Chart(el, {
+      type: 'bar',
+      data: {
+        labels: labels,
+        datasets: [{ label: 'Pipeline', data: amounts, backgroundColor: '#00a1e0', borderRadius: 6 }]
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: {
+            beginAtZero: true,
+            ticks: { font: { size: 11 }, callback: function(v) { return fmtCurrency(v); } },
+            grid: { color: '#e2e8f0' }
+          },
+          y: { ticks: { font: { size: 11 } }, grid: { display: false } }
+        }
+      }
+    });
+  }
+
+  function sfDisconnect() {
+    google.script.run
+      .withSuccessHandler(loadSalesforceData)
+      .disconnectSalesforce();
   }
 
   // Init
